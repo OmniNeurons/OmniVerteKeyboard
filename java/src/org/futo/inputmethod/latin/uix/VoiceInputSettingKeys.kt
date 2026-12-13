@@ -99,3 +99,9 @@ val GEMINI_TERMS = SettingsKey(
 /** Parsed GEMINI_TERMS: trimmed, non-empty, de-duplicated, in the user's order. */
 fun parseGeminiTerms(raw: String): List<String> =
     raw.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
+/** Voice translate: the language every take is rendered in (an English language name, as the prompt wants). */
+val GEMINI_TRANSLATE_TARGET = SettingsKey(
+    key = androidx.datastore.preferences.core.stringPreferencesKey("omniverte_gemini_translate_target"),
+    default = org.futo.voiceinput.shared.gemini.GeminiTranslate.DEFAULT_TARGET
+)

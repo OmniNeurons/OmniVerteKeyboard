@@ -43,6 +43,7 @@ val AllActionsMap = mapOf(
     "left" to ArrowLeftAction,
     "right" to ArrowRightAction,
     "font_typer" to FontTyperAction,
+    "voice_translate" to VoiceTranslateAction, // OmniVerte; appended so earlier indices stay stable
 )
 
 val ActionToId = AllActionsMap.entries.associate { it.value to it.key }
@@ -265,7 +266,7 @@ val DefaultActionSettings = mapOf(
     ActionCategory.ActionKey to listOf(EmojiAction),
     // OmniVerte: language switch pinned next to the mic (moved out of Favorites)
     ActionCategory.PinnedKey to listOf(SwitchLanguageAction, VoiceInputAction),
-    ActionCategory.Favorites to listOfNotNull(if(IsDebug) MemoryDebugAction else null, UndoAction, RedoAction, TextEditAction, ClipboardHistoryAction, ThemeAction, KeyboardModeAction),
+    ActionCategory.Favorites to listOfNotNull(if(IsDebug) MemoryDebugAction else null, VoiceTranslateAction, UndoAction, RedoAction, TextEditAction, ClipboardHistoryAction, ThemeAction, KeyboardModeAction),
     ActionCategory.More to listOf(), // Remaining actions get populated automatically by ensureWellFormed
     ActionCategory.Disabled to listOf(MemoryDebugAction, SystemVoiceInputAction, BugViewerAction)
 )

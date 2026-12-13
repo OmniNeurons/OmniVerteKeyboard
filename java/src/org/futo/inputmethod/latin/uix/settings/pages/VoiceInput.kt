@@ -15,6 +15,7 @@ import org.futo.inputmethod.latin.uix.DISALLOW_SYMBOLS
 import org.futo.inputmethod.latin.uix.ENABLE_SOUND
 import org.futo.inputmethod.latin.uix.GEMINI_CLEAN_FILLERS
 import org.futo.inputmethod.latin.uix.GEMINI_SILENCE_STOP_SECONDS
+import org.futo.inputmethod.latin.uix.GEMINI_TRANSLATE_TARGET
 import org.futo.inputmethod.latin.uix.GEMINI_VOICE_ENABLED
 import org.futo.inputmethod.latin.uix.PREFER_BLUETOOTH
 import org.futo.inputmethod.latin.uix.SYSTEM_VOICE_INPUT_PACKAGE
@@ -30,6 +31,7 @@ import org.futo.inputmethod.latin.uix.settings.useDataStore
 import org.futo.inputmethod.latin.uix.settings.useDataStoreValue
 import org.futo.inputmethod.latin.uix.settings.userSettingNavigationItem
 import org.futo.inputmethod.latin.uix.settings.userSettingToggleDataStore
+import org.futo.voiceinput.shared.gemini.GeminiTranslate
 
 private val visibilityCheckNotSystemVoiceInput = @Composable {
     useDataStoreValue(USE_SYSTEM_VOICE_INPUT) == false
@@ -91,6 +93,22 @@ val VoiceInputMenu = UserSettingsMenu(
                 seconds.value.coerceAtLeast(5),
                 { seconds.setValue(it) },
                 { res.getString(R.string.omniverte_gemini_silence_stop_value, it) }
+            )
+        },
+
+        // OmniVerte: voice translate target language
+        UserSetting(
+            name = R.string.omniverte_voice_translate_target,
+            visibilityCheck = visibilityCheckNotSystemVoiceInput
+        ) {
+            val target = useDataStore(GEMINI_TRANSLATE_TARGET)
+            val options = GeminiTranslate.TARGET_LANGUAGES
+            DropDownPickerSettingItem(
+                stringResource(R.string.omniverte_voice_translate_target),
+                options,
+                target.value.takeIf { it in options } ?: GeminiTranslate.DEFAULT_TARGET,
+                { target.setValue(it) },
+                { it }
             )
         },
 

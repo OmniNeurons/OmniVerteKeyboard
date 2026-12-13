@@ -3,7 +3,12 @@ package org.futo.inputmethod.latin.uix.actions
 import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
@@ -20,6 +25,7 @@ import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -40,6 +46,7 @@ import org.futo.inputmethod.latin.uix.ENABLE_SOUND
 import org.futo.inputmethod.latin.uix.GEMINI_CLEAN_FILLERS
 import org.futo.inputmethod.latin.uix.GEMINI_SILENCE_STOP_SECONDS
 import org.futo.inputmethod.latin.uix.GEMINI_TERMS
+import org.futo.inputmethod.latin.uix.GEMINI_TRANSLATE_TARGET
 import org.futo.inputmethod.latin.uix.parseGeminiTerms
 import org.futo.inputmethod.latin.uix.GEMINI_VOICE_ENABLED
 import org.futo.inputmethod.latin.uix.KeyboardManagerForAction
@@ -67,6 +74,9 @@ import org.futo.voiceinput.shared.types.getLanguageFromWhisperString
 import org.futo.voiceinput.shared.ui.MicrophoneDeviceState
 import org.futo.voiceinput.shared.BUILTIN_ENGLISH_MODEL
 import org.futo.voiceinput.shared.gemini.GeminiConfig
+import org.futo.voiceinput.shared.gemini.GeminiLiveException
+import org.futo.voiceinput.shared.gemini.GeminiTranslate
+import org.futo.voiceinput.shared.gemini.messageRes
 import org.futo.voiceinput.shared.whisper.DecodingConfiguration
 import org.futo.voiceinput.shared.whisper.ModelManager
 import org.futo.voiceinput.shared.whisper.MultiModelRunConfiguration
@@ -128,7 +138,10 @@ private class VoiceInputActionWindow(
     // OmniVerte: null when no Whisper model fits the language — allowed only with
     // a Gemini key, Whisper is then just an unavailable fallback.
     val model: ModelLoader?, val locales: List<Locale>,
-    val geminiApiKey: String? = null
+    val geminiApiKey: String? = null,
+    // OmniVerte: voice translate — the take is rendered in this language
+    // (needs geminiApiKey). Null: plain dictation.
+    val translateTo: String? = null
 ) : ActionWindow(), RecognizerViewListener {
     val context = manager.getContext()
 
@@ -153,6 +166,7 @@ private class VoiceInputActionWindow(
         val cleanFillers = context.getSetting(GEMINI_CLEAN_FILLERS)
         val silenceStopSeconds = context.getSetting(GEMINI_SILENCE_STOP_SECONDS)
         val geminiTerms = parseGeminiTerms(context.getSetting(GEMINI_TERMS))
+        translateGlossary = geminiTerms
 
         // OmniVerte: without a model the run configuration needs a placeholder;
         // GeminiConfig.whisperFallback = false keeps AudioRecognizer off it.
@@ -202,6 +216,10 @@ private class VoiceInputActionWindow(
         )
     }
 
+    private var translateGlossary: List<String> = emptyList()
+    private var translating: MutableState<Boolean> = mutableStateOf(false)
+    private var translateJob: Job? = null
+
     private var recognizerView: MutableState<RecognizerView?> = mutableStateOf(null)
     private var modelException: MutableState<ModelDoesNotExistException?> = mutableStateOf(null)
 
@@ -241,11 +259,28 @@ private class VoiceInputActionWindow(
 
     @Composable
     override fun windowName(): String {
-        return stringResource(R.string.action_voice_input_title)
+        return stringResource(
+            if (translateTo != null) R.string.omniverte_voice_translate_title else R.string.action_voice_input_title
+        )
     }
 
     @Composable
     override fun WindowContents(keyboardShown: Boolean) {
+        if (translating.value) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(8.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                Text(
+                    stringResource(R.string.omniverte_voice_translate_working, translateTo ?: ""),
+                    modifier = Modifier.padding(top = 12.dp),
+                    textAlign = TextAlign.Center
+                )
+            }
+            return
+        }
         Box(modifier = Modifier
             .fillMaxSize()
             .clickable(
@@ -268,6 +303,7 @@ private class VoiceInputActionWindow(
     }
 
     override fun close(): CloseResult {
+        translateJob?.cancel()
         inputTransaction.cancel()
         runBlocking { initJob.cancelAndJoin() }
         recognizerView.value?.cancel()
@@ -304,6 +340,11 @@ private class VoiceInputActionWindow(
     override fun finished(result: String) {
         wasFinished = true
 
+        if (translateTo != null && geminiApiKey != null && result.isNotBlank()) {
+            translateAndCommit(result, geminiApiKey, translateTo)
+            return
+        }
+
         manager.getLifecycleScope().launch(Dispatchers.Main) {
             val sanitized = ModelOutputSanitizer.sanitize(result, inputTransaction.textContext)
             inputTransaction.commit(sanitized)
@@ -312,7 +353,34 @@ private class VoiceInputActionWindow(
         }
     }
 
+    /**
+     * OmniVerte: like the desktop translate hotkey — on any failure the raw
+     * transcript is inserted anyway, with a note saying why it is untranslated.
+     */
+    private fun translateAndCommit(raw: String, apiKey: String, target: String) {
+        translating.value = true
+        translateJob = manager.getLifecycleScope().launch(Dispatchers.Main) {
+            val text = try {
+                GeminiTranslate.translate(apiKey, raw, target, translateGlossary)
+            } catch (e: GeminiLiveException) {
+                val reason = context.getString(e.userKind.messageRes())
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.omniverte_voice_translate_failed, reason),
+                    Toast.LENGTH_LONG
+                ).show()
+                raw
+            }
+            val sanitized = ModelOutputSanitizer.sanitize(text, inputTransaction.textContext)
+            inputTransaction.commit(sanitized)
+            manager.announce(text)
+            manager.closeActionWindow()
+        }
+    }
+
     override fun partialResult(result: String) {
+        // Translate mode: the source-language preview would only flash and be replaced.
+        if (translateTo != null) return
         manager.getLifecycleScope().launch(Dispatchers.Main) {
             val sanitized = ModelOutputSanitizer.sanitize(result, inputTransaction.textContext)
             inputTransaction.updatePartial(sanitized)
@@ -325,6 +393,33 @@ private class VoiceInputActionWindow(
 
     override fun openSettings() {
         SettingsActivity.openToNavDest(context, "languages")
+    }
+}
+
+private class VoiceTranslateNoKeyWindow : ActionWindow() {
+    @Composable
+    override fun windowName(): String {
+        return stringResource(R.string.omniverte_voice_translate_title)
+    }
+
+    @Composable
+    override fun WindowContents(keyboardShown: Boolean) {
+        val context = LocalContext.current
+        Box(modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                enabled = true,
+                onClickLabel = null,
+                onClick = { SettingsActivity.openToNavDest(context, "voiceInput") },
+                role = null,
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() })) {
+            Text(
+                stringResource(R.string.omniverte_voice_translate_needs_key),
+                modifier = Modifier.align(Alignment.Center).padding(8.dp),
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }
 
@@ -359,6 +454,40 @@ val VoiceInputAction = Action(icon = R.drawable.mic_fill,
             VoiceInputActionWindow(
                 manager = manager, state = persistentState as VoiceInputPersistentState,
                 locales = locales, model = model, geminiApiKey = geminiApiKey
+            )
+        }
+    }
+)
+
+/**
+ * OmniVerte: dictate in any language, get the text in the target language
+ * (settings, English by default). Gemini Live transcribes, a Gemini text model
+ * translates with the desktop OmniVerte translate prompt. Whisper still covers
+ * a failed take when a model is installed; the translation itself needs the network.
+ */
+val VoiceTranslateAction = Action(icon = R.drawable.omniverte_translate,
+    name = R.string.omniverte_voice_translate_title,
+    simplePressImpl = null,
+    keepScreenAwake = true,
+    persistentState = { VoiceInputPersistentState(it) },
+    windowImpl = { manager, persistentState ->
+        val context = manager.getContext()
+        val locales = manager.getActiveLocales()
+        val geminiApiKey = if (context.getSettingBlocking(GEMINI_VOICE_ENABLED)) {
+            GeminiVoiceKey.read(context)
+        } else null
+
+        if (geminiApiKey == null) {
+            VoiceTranslateNoKeyWindow()
+        } else {
+            val target = context.getSettingBlocking(GEMINI_TRANSLATE_TARGET)
+                .ifBlank { GeminiTranslate.DEFAULT_TARGET }
+            VoiceInputActionWindow(
+                manager = manager, state = persistentState as VoiceInputPersistentState,
+                locales = locales,
+                model = ResourceHelper.tryFindingVoiceInputModelForLocale(context, locales.firstOrNull() ?: Locale.ROOT),
+                geminiApiKey = geminiApiKey,
+                translateTo = target
             )
         }
     }

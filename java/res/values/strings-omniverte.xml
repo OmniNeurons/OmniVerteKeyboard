@@ -39,4 +39,9 @@
     <string name="omniverte_gemini_terms_field" translatable="false">Terms, one per line</string>
     <string name="omniverte_gemini_terms_count" translatable="false">%1$d terms (Gemini uses up to %2$d)</string>
     <string name="omniverte_gemini_terms_saved" translatable="false">Saved. Applies from the next voice input.</string>
+    <string name="omniverte_voice_translate_title" translatable="false">Voice Translate</string>
+    <string name="omniverte_voice_translate_working" translatable="false">Translating to %1$s…</string>
+    <string name="omniverte_voice_translate_needs_key" translatable="false">Voice translate uses Gemini: add an API key and turn on “Recognize with Gemini” in Voice Input settings.</string>
+    <string name="omniverte_voice_translate_failed" translatable="false">%1$s — inserted without translation</string>
+    <string name="omniverte_voice_translate_target" translatable="false">Voice translate: translate into</string>
 </resources>
